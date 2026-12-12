@@ -41,6 +41,7 @@ import { needsCheckoutOrderProcessing } from "@/lib/checkout-success-utils";
 import { getFloatVal, formatPrice, getStoreCurrency } from "@/lib/utils";
 import { Ga4EcommerceEmitter } from "@/components/analytics/ga4-ecommerce-emitter";
 import { buildPurchaseFromOrder } from "@/lib/ga4-ecommerce";
+import { logPurchaseBranch } from "@/lib/purchase-tracking";
 import {
   BILLING_ADDRESS_COOKIE,
   parseBillingAddressCookie,
@@ -145,6 +146,13 @@ export default async function Page({ params, searchParams }: Props) {
       const refusal = orderRefusalFromSession(session);
       if (refusal) {
         logOrderRefusal(refusal);
+        logPurchaseBranch({
+          branch: "order_refused",
+          orderId,
+          sessionId,
+          purchaseEmitted: false,
+          reason: "order_refusal_after_payment",
+        });
         return <OrderRefused refusal={refusal} />;
       }
 
@@ -173,6 +181,13 @@ export default async function Page({ params, searchParams }: Props) {
       }
       if (session.paymentStatus === "unpaid") {
         // ENG-784: sessionId enables the client poller (poll-only, D4).
+        logPurchaseBranch({
+          branch: "payment_processing",
+          orderId,
+          sessionId,
+          purchaseEmitted: false,
+          reason: "session_complete_payment_unpaid",
+        });
         return <PaymentProcessing sessionId={sessionId} />;
       }
 
@@ -317,11 +332,25 @@ export default async function Page({ params, searchParams }: Props) {
             const refusal = orderRefusalFromError(orderErr);
             if (refusal) {
               logOrderRefusal(refusal);
+              logPurchaseBranch({
+                branch: "order_refused",
+                orderId: String(effectiveOrderId || orderId),
+                sessionId,
+                purchaseEmitted: false,
+                reason: "finalize_refusal",
+              });
               return <OrderRefused refusal={refusal} />;
             }
             const validationFailure = orderValidationFromError(orderErr);
             if (validationFailure) {
               logOrderValidation(validationFailure);
+              logPurchaseBranch({
+                branch: "order_validation",
+                orderId: String(effectiveOrderId || orderId),
+                sessionId,
+                purchaseEmitted: false,
+                reason: "finalize_validation",
+              });
               return (
                 <CompleteOrder
                   failure={validationFailure}
@@ -342,6 +371,13 @@ export default async function Page({ params, searchParams }: Props) {
             // webhook may yet place this order) and a line naming the order, so
             // a support thread starts from a fact. Never a throw.
             logUnexpectedFinalizeFailure(orderErr);
+            logPurchaseBranch({
+              branch: "unexpected_finalize_pending",
+              orderId: String(effectiveOrderId || orderId),
+              sessionId,
+              purchaseEmitted: false,
+              reason: "unclassified_finalize_error",
+            });
             return (
               <PaymentProcessing
                 sessionId={sessionId}
@@ -369,40 +405,57 @@ export default async function Page({ params, searchParams }: Props) {
 
   if (!order) {
     if (orderFetchFailed) {
-      // Order is still transitioning (checkout-draft) or credentials are restricted —
-      // show a minimal confirmation so the user isn't left with a crash.
-      return (
-        <>
-          <ClearCart />
-          <div className="mt-5 px-5 md:px-10">
-            <h1 className="text-3xl mb-[10px] text-primary">
-              {isQuoteMode
-                ? "Your quote request was submitted."
-                : "Your order is confirmed."}
-            </h1>
-            <p className="text-lg">
-              {isQuoteMode ? (
-                <>
-                  Quote <span className="font-bold">#{orderId}</span> has been
-                  received. We will follow up with pricing shortly.
-                </>
-              ) : (
-                <>
-                  Order <span className="font-bold">#{orderId}</span> has been
-                  received. You will receive a confirmation email shortly.
-                </>
-              )}
-            </p>
-            <div className="mt-8">
-              <Link
-                href="/"
-                className="inline-block rounded-lg bg-primary px-6 py-2.5 text-center text-sm font-medium text-on-primary hover:opacity-80"
-              >
-                Continue Shopping
-              </Link>
+      // Draft / unreadable order (checkout-draft 401, or credentials restricted).
+      // NEVER claim "confirmed" here for a paid path — that was the ENG-925
+      // no-emit hole: the page looked done, ClearCart ran, and no `purchase`
+      // ever mounted. Keep the shopper on the processing screen (with the
+      // session poller when we have a session_id) until the order is readable
+      // and the confirmation render below can emit.
+      if (isQuoteMode) {
+        logPurchaseBranch({
+          branch: "quote_no_emit",
+          orderId,
+          sessionId: sessionId ?? null,
+          purchaseEmitted: false,
+          reason: "quote_draft_unreadable",
+        });
+        return (
+          <>
+            <ClearCart />
+            <div className="mt-5 px-5 md:px-10">
+              <h1 className="text-3xl mb-[10px] text-primary">
+                Your quote request was submitted.
+              </h1>
+              <p className="text-lg">
+                Quote <span className="font-bold">#{orderId}</span> has been
+                received. We will follow up with pricing shortly.
+              </p>
+              <div className="mt-8">
+                <Link
+                  href="/"
+                  className="inline-block rounded-lg bg-primary px-6 py-2.5 text-center text-sm font-medium text-on-primary hover:opacity-80"
+                >
+                  Continue Shopping
+                </Link>
+              </div>
             </div>
-          </div>
-        </>
+          </>
+        );
+      }
+      logPurchaseBranch({
+        branch: "draft_unreadable_pending",
+        orderId,
+        sessionId: sessionId ?? null,
+        purchaseEmitted: false,
+        reason: sessionId
+          ? "draft_unreadable_with_session"
+          : "draft_unreadable_no_session",
+      });
+      return (
+        <PaymentProcessing
+          {...(sessionId ? { sessionId } : {})}
+          orderId={orderId}
+        />
       );
     }
     return notFound();
@@ -481,6 +534,13 @@ export default async function Page({ params, searchParams }: Props) {
     // page's heading, and the status line says the order will not ship. No
     // emitter is mounted: `purchaseEvent` is null for a fully refunded order
     // (`buildPurchaseFromOrder`), so there is no conversion to send.
+    logPurchaseBranch({
+      branch: "fully_refunded_no_emit",
+      orderId: order.orderNumber || orderId,
+      sessionId: sessionId ?? null,
+      purchaseEmitted: false,
+      reason: "stock_shortfall_fully_refunded",
+    });
     return (
       <>
         <ClearCart />
@@ -542,11 +602,42 @@ export default async function Page({ params, searchParams }: Props) {
     );
   }
 
+  if (isQuoteMode) {
+    logPurchaseBranch({
+      branch: "quote_no_emit",
+      orderId: order.orderNumber || orderId,
+      sessionId: sessionId ?? null,
+      purchaseEmitted: false,
+      reason: "quote_mode",
+    });
+  } else if (purchaseEvent) {
+    logPurchaseBranch({
+      branch: "purchase_emitted",
+      orderId: order.orderNumber || orderId,
+      sessionId: sessionId ?? null,
+      purchaseEmitted: true,
+      reason: shortfall
+        ? "confirmation_partial_shortfall"
+        : "confirmation_render",
+    });
+  } else {
+    // Readable order but buildPurchaseFromOrder returned null without the
+    // fully-refunded early return above — log so it is not a silent no-emit.
+    logPurchaseBranch({
+      branch: "purchase_builder_null",
+      orderId: order.orderNumber || orderId,
+      sessionId: sessionId ?? null,
+      purchaseEmitted: false,
+      reason: "purchase_event_null",
+    });
+  }
+
   return (
     <>
       <ClearCart />
       <Ga4EcommerceEmitter
         event={purchaseEvent}
+        orderId={order.orderNumber || orderId}
         {...(purchaseEvent?.ecommerce.transaction_id
           ? { dedupeKey: `purchase_${purchaseEvent.ecommerce.transaction_id}` }
           : {})}

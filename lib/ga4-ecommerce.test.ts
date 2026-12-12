@@ -301,4 +301,49 @@ describe("pushing into dataLayer", () => {
       pushGa4EcommerceOnce("purchase_1", buildViewItem("AUD", sampleItem())),
     ).toBe(true);
   });
+
+  it("attaches eventCallback and eventTimeout for purchase settle hooks", () => {
+    // P0 / ENG-925: browser-seen beacon must ride GTM's eventCallback, not
+    // fire on push. The options object is what Ga4EcommerceEmitter passes.
+    const cb = () => undefined;
+    const event = buildPurchase({
+      transactionId: "10422",
+      currency: "AUD",
+      value: 50,
+      tax: 4.55,
+      shipping: 0,
+      items: [sampleItem()],
+    });
+    pushGa4Ecommerce(event, { eventCallback: cb, eventTimeout: 2000 });
+    const dataLayer = (globalWithWindow.window as { dataLayer: unknown[] })
+      .dataLayer;
+    expect(dataLayer[0]).toEqual({ ecommerce: null });
+    const entry = dataLayer[1] as Record<string, unknown>;
+    expect(entry.event).toBe("purchase");
+    expect(entry.eventCallback).toBe(cb);
+    expect(entry.eventTimeout).toBe(2000);
+    expect(entry.ecommerce).toEqual(event.ecommerce);
+  });
+
+  it("forwards settle options through the dedupe helper", () => {
+    const cb = () => undefined;
+    const event = buildPurchase({
+      transactionId: "10423",
+      currency: "AUD",
+      value: 10,
+      tax: 0.91,
+      shipping: 0,
+      items: [sampleItem()],
+    });
+    expect(
+      pushGa4EcommerceOnce("purchase_10423", event, {
+        eventCallback: cb,
+        eventTimeout: 1500,
+      }),
+    ).toBe(true);
+    const entry = (globalWithWindow.window as { dataLayer: unknown[] })
+      .dataLayer[1] as Record<string, unknown>;
+    expect(entry.eventCallback).toBe(cb);
+    expect(entry.eventTimeout).toBe(1500);
+  });
 });
