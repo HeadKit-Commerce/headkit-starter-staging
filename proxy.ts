@@ -12,6 +12,13 @@ import {
 } from "@/lib/canonical-redirect-request";
 import { legacyFacetRedirectPath } from "@/lib/legacy-facet-redirect";
 import { markdownRewritePath } from "@/lib/markdown/representation";
+import {
+  ATTRIBUTION_COOKIE,
+  ATTRIBUTION_MAX_AGE_SEC,
+  attributionFromRequest,
+  requestHasAttributionQuery,
+  serializeAttributionCookie,
+} from "@/lib/attribution";
 
 /** Must match `DEFAULT_POSTS_BASE_PATH` in lib/posts-base-path.ts (internal route). */
 const DEFAULT_POSTS_BASE_PATH = "news";
@@ -219,13 +226,41 @@ async function canonicalRedirect(
   }
 }
 
+/**
+ * Persist first-/last-touch attribution on the response when the request URL
+ * carries a tracking query. Must run on redirects too — a server-side Shopify
+ * checkout redirect never hydrates the client capture component, so the
+ * cookie is the only place gclid / UTMs survive into cart attributes.
+ */
+function withAttributionCookie(
+  request: NextRequest,
+  response: NextResponse,
+): NextResponse {
+  if (!requestHasAttributionQuery(request.nextUrl)) return response;
+  const state = attributionFromRequest({
+    url: request.nextUrl,
+    cookieHeader: request.headers.get("cookie"),
+  });
+  response.cookies.set({
+    name: ATTRIBUTION_COOKIE,
+    value: serializeAttributionCookie(state),
+    path: "/",
+    maxAge: ATTRIBUTION_MAX_AGE_SEC,
+    sameSite: "lax",
+    secure: request.nextUrl.protocol === "https:",
+  });
+  return response;
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   // Maintenance gate (cutover gate G6) runs FIRST — before the routing rules
   // below, and in particular before `readProxyConfig`'s API fetch, so a dark
   // store never waits on the systems a cutover window is changing.
   // Mechanism, key naming, and the lift command: apps/starter/MAINTENANCE.md.
   const maintenance = await maintenanceGate(request);
-  if (maintenance.response) return maintenance.response;
+  if (maintenance.response) {
+    return withAttributionCookie(request, maintenance.response);
+  }
 
   // Markdown twin of a page (`Accept: text/markdown`, or a `.md` suffix). Ahead
   // of everything below on purpose: a flat `/products/{slug}` would otherwise
@@ -242,7 +277,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (markdownPath) {
     const url = request.nextUrl.clone();
     url.pathname = markdownPath;
-    return withMaintenanceHeaders(NextResponse.rewrite(url), maintenance);
+    return withAttributionCookie(
+      request,
+      withMaintenanceHeaders(NextResponse.rewrite(url), maintenance),
+    );
   }
 
   // V1 facet query keys (`?brands=`, `?pa_color=`) fold into the canonical
@@ -256,7 +294,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     request.nextUrl.search,
   );
   if (legacyFacet) {
-    return NextResponse.redirect(new URL(legacyFacet, request.url), 308);
+    return withAttributionCookie(
+      request,
+      NextResponse.redirect(new URL(legacyFacet, request.url), 308),
+    );
   }
 
   // Canonical consolidation WITH the query string attached. Gated to the flat
@@ -265,7 +306,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   // lookup — and it returns before `readProxyConfig`, because a request that is
   // leaving on a 308 needs neither the blog rewrite nor a robots header.
   const canonical = await canonicalRedirect(request);
-  if (canonical) return canonical;
+  if (canonical) return withAttributionCookie(request, canonical);
 
   // ONE read of the per-store config, shared by the blog rewrite and the
   // host-indexing gate below, so neither costs a subrequest of its own.
@@ -281,7 +322,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (robotsTag) {
     response.headers.set(ROBOTS_TAG_HEADER, robotsTag);
   }
-  return withMaintenanceHeaders(response, maintenance);
+  return withAttributionCookie(
+    request,
+    withMaintenanceHeaders(response, maintenance),
+  );
 }
 
 /**

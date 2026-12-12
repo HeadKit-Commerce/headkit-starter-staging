@@ -18,6 +18,7 @@ import { getAuthToken } from "@/lib/auth-cookie";
 import { resolveCheckoutEmail } from "@/lib/checkout-email";
 import { hostedCheckoutUrl } from "@/lib/hosted-checkout";
 import { hostedCheckoutCookieOptions } from "@/lib/hosted-cart-sync";
+import { stampTrackingAttributesAction } from "@/lib/attribution-cart";
 import { getStoreCurrency } from "@/lib/utils";
 import { Ga4EcommerceEmitter } from "@/components/analytics/ga4-ecommerce-emitter";
 import { buildBeginCheckoutFromCart } from "@/lib/ga4-ecommerce";
@@ -116,6 +117,10 @@ export default async function CheckoutPage({
   // Primary CTA is cart-drawer → checkoutUrl; this remains a deep-link safety net.
   const shopifyCheckout = hostedCheckoutUrl(cart);
   if (shopifyCheckout) {
+    // Attribution + IP/UA must land on the cart BEFORE this redirect — the
+    // shopper never returns here to stamp later. Cookie capture is already in
+    // proxy.ts; this writes the cart attributes Shopify Checkout will see.
+    await stampTrackingAttributesAction();
     // Server redirect has no client JS — stamp the pending cookie so a later
     // tab-focus sync still rotates the bag if they never click Continue.
     const cookieStore = await cookies();

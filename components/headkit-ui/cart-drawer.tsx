@@ -38,6 +38,7 @@ import { useClientTheme } from "@/components/headkit-ui/client-theme-provider";
 import { formatPrice, getStoreCurrency } from "@/lib/utils";
 import { cartItemsDisplayTotal } from "@/lib/cart-prices";
 import { buildViewCartFromCart, pushGa4Ecommerce } from "@/lib/ga4-ecommerce";
+import { stampTrackingAttributesAction } from "@/lib/attribution-cart";
 import { PaymentMethodMessaging } from "@/components/stripe/payment-messaging";
 import { getStripeBnplConfigAction } from "@/lib/stripe-bnpl-config-action";
 import type { StorefrontStripeConfig } from "@/lib/stripe-config";
@@ -206,6 +207,9 @@ export function CartDrawer() {
       if (giftOpen) persistGift(true, giftText);
     }
     await flushCartAttributeWrites();
+    // Attribution must land on the cart BEFORE checkoutUrl is followed —
+    // Shopify Checkout never returns to this origin to stamp later.
+    await stampTrackingAttributesAction();
     markHostedCheckoutPending();
     toggleCart(false);
     window.location.assign(checkoutHref);

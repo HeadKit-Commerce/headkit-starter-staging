@@ -14,16 +14,20 @@ import {
  * WHAT THIS COVERS — `buildPurchaseFromOrder`'s shortfall arm: a fully
  * refunded order emits NO purchase (a sold-out order booked a A$499
  * conversion for money refunded five seconds later), a partly refunded one reports only
- * the kept units and the total less the refund, the payload still meets the
- * container contract, and an order without a shortfall is byte-for-byte the
- * event it always was.
+ * the kept units and `ga4ItemsValue` of those units (ENG-926: ex tax/shipping),
+ * the payload still meets the container contract, and an order without a
+ * shortfall uses the same items-sum value basis.
  *
  * WHERE IT STOPS — nothing here pushes to `window.dataLayer` or reaches GTM;
  * the emitter's dedupe and push are `ga4-ecommerce.test.ts`'s. That the page
  * passes the record is `order-stock-shortfall.test.tsx`'s claim.
  */
 
-/** A A$51.85 order: a A$19.95 bottle kept, two A$9.95 shock bolts sold out, A$12 shipping. */
+/**
+ * A A$51.85 tax-inclusive order: bottle A$18.14 ex / A$1.81 tax; two shock
+ * bolts A$18.09 ex / A$1.81 tax; A$12 shipping. GA4 item prices are the
+ * ex-tax unit figures (18.14 and 9.05).
+ */
 const ORDER = {
   orderNumber: "279057",
   databaseId: "279057",
@@ -77,22 +81,24 @@ describe("purchase on a stock-shortfall order", () => {
     ).toBeNull();
   });
 
-  it("reports only the kept lines and the kept amount on a partial refund", () => {
+  it("reports only the kept lines and ga4ItemsValue on a partial refund", () => {
     const event = buildPurchaseFromOrder(ORDER, 12, "AUD", PARTIAL);
     expect(event).toEqual({
       event: "purchase",
       ecommerce: {
         transaction_id: "279057",
         currency: "AUD",
-        value: 31.95,
-        // 4.71 × 31.95 / 51.85, to the cent.
+        // Kept bottle only: 18.14 ex-tax (ENG-926).
+        value: 18.14,
+        // 4.71 × 31.95 / 51.85, to the cent — tax still scales off the
+        // tax-inclusive kept share of the order total.
         tax: 2.9,
         shipping: 12,
         items: [
           {
             item_id: "PT-750",
             item_name: "Pro Tool 750ml Storage Bottle",
-            price: 19.95,
+            price: 18.14,
             quantity: 1,
             index: 0,
           },
@@ -107,12 +113,13 @@ describe("purchase on a stock-shortfall order", () => {
       refundTotal: "9.95",
       lines: [{ ...PARTIAL.lines[0]!, quantity: 1, refundAmount: "9.95" }],
     });
-    expect(event?.ecommerce.value).toBe(41.9);
+    // Bottle 18.14 + one bolt 9.05.
+    expect(event?.ecommerce.value).toBe(27.19);
     expect(
       event?.ecommerce.items.map((i) => [i.item_id, i.price, i.quantity]),
     ).toEqual([
-      ["PT-750", 19.95, 1],
-      ["SPZ-BOLT", 9.95, 1],
+      ["PT-750", 18.14, 1],
+      ["SPZ-BOLT", 9.05, 1],
     ]);
   });
 
@@ -131,13 +138,14 @@ describe("purchase on a stock-shortfall order", () => {
     }
   });
 
-  it("is unchanged for an order without a shortfall", () => {
+  it("uses ga4ItemsValue for an order without a shortfall", () => {
     const plain = buildPurchaseFromOrder(ORDER, 12, "AUD");
     expect(buildPurchaseFromOrder(ORDER, 12, "AUD", null)).toEqual(plain);
     expect(
       buildPurchaseFromOrder(ORDER, 12, "AUD", { ...PARTIAL, lines: [] }),
     ).toEqual(plain);
-    expect(plain?.ecommerce.value).toBe(51.85);
+    // 18.14 + 2 × 9.05 = 36.24
+    expect(plain?.ecommerce.value).toBe(36.24);
     expect(plain?.ecommerce.items).toHaveLength(2);
   });
 
@@ -159,8 +167,8 @@ describe("purchase on a stock-shortfall order", () => {
     expect(plain !== null).toBe(
       CONTAINER_PURCHASE_SHORTFALL_RULES.no_shortfall.fires,
     );
-    expect(partly?.ecommerce.value).toBe(31.95);
-    expect(plain?.ecommerce.value).toBe(51.85);
+    expect(partly?.ecommerce.value).toBe(18.14);
+    expect(plain?.ecommerce.value).toBe(36.24);
   });
 
   it("subtracts a shipping refund on a partial record that carries one", () => {

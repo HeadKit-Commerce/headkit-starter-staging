@@ -88,6 +88,10 @@ export const CONTAINER_ALLOWED_ITEM_KEYS = [
   "item_brand",
   "item_variant",
   "item_category",
+  "item_category2",
+  "item_category3",
+  "item_category4",
+  "item_category5",
   "index",
   "item_list_name",
 ] as const;
@@ -117,11 +121,13 @@ export const CONTAINER_ALLOWED_ECOMMERCE_KEYS = [
  * books a conversion that never happened.
  *
  * - `fully_refunded`: no `purchase` at all. The tags never see the order.
- * - `partly_refunded`: one `purchase` for the KEPT units only. `value` is the
- *   order total less `refundTotal`, `tax` is the order tax scaled to that kept
- *   share, `shipping` is the shipping charged less `shippingRefund`, and
- *   `items[].quantity` is the kept quantity (a fully short line is omitted).
- * - `no_shortfall`: the event exactly as it was before this case existed.
+ * - `partly_refunded`: one `purchase` for the KEPT units only. `value` is
+ *   `ga4ItemsValue(keptItems)` (ex tax/shipping), `tax` is the order tax
+ *   scaled to the kept share of the tax-inclusive total, `shipping` is the
+ *   shipping charged less `shippingRefund`, and `items[].quantity` is the
+ *   kept quantity (a fully short line is omitted).
+ * - `no_shortfall`: `value` is `ga4ItemsValue(items)` — never the tax-
+ *   inclusive order `totalPrice` (ENG-926).
  *
  * `lib/ga4-purchase-shortfall.test.ts` asserts each row against
  * `buildPurchaseFromOrder`. Changing a row means the container's conversion
@@ -129,6 +135,6 @@ export const CONTAINER_ALLOWED_ECOMMERCE_KEYS = [
  */
 export const CONTAINER_PURCHASE_SHORTFALL_RULES = {
   fully_refunded: { fires: false },
-  partly_refunded: { fires: true, valueIs: "total - refundTotal" },
-  no_shortfall: { fires: true, valueIs: "total" },
+  partly_refunded: { fires: true, valueIs: "ga4ItemsValue(keptItems)" },
+  no_shortfall: { fires: true, valueIs: "ga4ItemsValue(items)" },
 } as const;
