@@ -120,6 +120,22 @@ export interface Ga4EcommerceEvent {
   ecommerce: Ga4Ecommerce;
 }
 
+/**
+ * Optional GTM settle hooks for a push.
+ *
+ * `eventCallback` / `eventTimeout` are GTM's own fields on a dataLayer event.
+ * GTM invokes the callback when every tag that fired on the event has
+ * finished, or when `eventTimeout` elapses — whichever comes first. Until GTM
+ * loads (or if it is blocked forever), a plain-array `push` never runs the
+ * callback, which is the property P0's browser-seen beacon relies on: a
+ * blocked container must leave the order unmarked so Measurement Protocol
+ * gap-fill (P2) still runs. Never treat "we pushed" as "tags settled".
+ */
+export interface PushGa4Options {
+  eventCallback?: () => void;
+  eventTimeout?: number;
+}
+
 /** Round to cents. Guards against float noise like `59.949999999999996`. */
 function money(value: number): number {
   return Math.round(value * 100) / 100;
@@ -135,10 +151,25 @@ function money(value: number): number {
  *
  * SSR-safe by construction — a server render returns before touching `window`.
  */
-export function pushGa4Ecommerce(event: Ga4EcommerceEvent): void {
+export function pushGa4Ecommerce(
+  event: Ga4EcommerceEvent,
+  options?: PushGa4Options,
+): void {
   if (typeof window === "undefined") return;
   const dataLayer = (window.dataLayer = window.dataLayer ?? []);
   dataLayer.push({ ecommerce: null });
+  if (options?.eventCallback) {
+    const entry: Record<string, unknown> = {
+      event: event.event,
+      ecommerce: event.ecommerce,
+      eventCallback: options.eventCallback,
+    };
+    if (options.eventTimeout !== undefined) {
+      entry.eventTimeout = options.eventTimeout;
+    }
+    dataLayer.push(entry);
+    return;
+  }
   dataLayer.push(event);
 }
 
@@ -164,6 +195,7 @@ const DEDUPE_PREFIX = "hk_ga4_";
 export function pushGa4EcommerceOnce(
   dedupeKey: string,
   event: Ga4EcommerceEvent,
+  options?: PushGa4Options,
 ): boolean {
   if (typeof window === "undefined") return false;
   const storageKey = `${DEDUPE_PREFIX}${dedupeKey}`;
@@ -173,7 +205,7 @@ export function pushGa4EcommerceOnce(
   } catch {
     /* storage unavailable — fall through and emit */
   }
-  pushGa4Ecommerce(event);
+  pushGa4Ecommerce(event, options);
   return true;
 }
 
