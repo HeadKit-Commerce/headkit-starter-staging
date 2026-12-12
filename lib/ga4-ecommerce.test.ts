@@ -184,21 +184,38 @@ describe("item mapping", () => {
     ]);
   });
 
-  it("reports a line price PER UNIT and TAX-INCLUSIVE", () => {
-    // A$100.00 ex-tax + A$10.00 tax over 2 units = A$55.00 each. Reading the
-    // Store API total raw would report A$50.00 and under-state revenue by the
-    // GST — the defect `lib/cart-prices.ts` exists to prevent.
+  it("reports a Woo line price PER UNIT and EX-TAX (ENG-926)", () => {
+    // A$100.00 ex-tax over 2 units = A$50.00 each. GA4 value excludes tax;
+    // the sibling tax still drives the visible storefront rows via
+    // `lib/cart-prices.ts`, not this wire format.
     const item = lineToGa4Item(TAXED_LINE, CART_SOURCE, 0);
-    expect(item.price).toBe(55);
+    expect(item.price).toBe(50);
     expect(item.quantity).toBe(2);
     expect(item.item_variant).toBe("Carbon Black / 54");
     expect(item.index).toBe(0);
   });
 
+  it("emits brand and categoryPath as item_category2–5", () => {
+    const item = lineToGa4Item(
+      {
+        ...TAXED_LINE,
+        brands: [{ name: "Scott &amp; Sons" }],
+        categories: [{ name: "Road" }],
+        categoryPath: [{ name: "Bikes" }, { name: "Road" }, { name: "Aero" }],
+      },
+      CART_SOURCE,
+    );
+    expect(item.item_brand).toBe("Scott & Sons");
+    expect(item.item_category).toBe("Bikes");
+    expect(item.item_category2).toBe("Road");
+    expect(item.item_category3).toBe("Aero");
+    expect(item).not.toHaveProperty("item_category4");
+  });
+
   it("reconciles price × quantity with the event value", () => {
     const items = [lineToGa4Item(TAXED_LINE, CART_SOURCE)];
-    expect(ga4ItemsValue(items)).toBe(110);
-    expect(buildAddToCart("AUD", items).ecommerce.value).toBe(110);
+    expect(ga4ItemsValue(items)).toBe(100);
+    expect(buildAddToCart("AUD", items).ecommerce.value).toBe(100);
   });
 
   it("omits item_variant for an unvaried line", () => {
@@ -230,7 +247,7 @@ describe("pushing into dataLayer", () => {
   beforeEach(() => {
     globalWithWindow.window = {
       dataLayer: undefined,
-      sessionStorage: (() => {
+      localStorage: (() => {
         const store = new Map<string, string>();
         return {
           getItem: (k: string) => store.get(k) ?? null,
@@ -270,7 +287,7 @@ describe("pushing into dataLayer", () => {
     ).not.toThrow();
   });
 
-  it("pushes a deduped event exactly once", () => {
+  it("pushes a deduped event exactly once (localStorage)", () => {
     const event = buildPurchase({
       transactionId: "10421",
       currency: "AUD",
@@ -286,10 +303,10 @@ describe("pushing into dataLayer", () => {
     ).toHaveLength(2);
   });
 
-  it("still emits when sessionStorage throws", () => {
+  it("still emits when localStorage throws", () => {
     // A browser with site data blocked throws on the accessor itself. A missing
     // conversion is worse than a duplicated one, so the guard fails open.
-    (globalWithWindow.window as { sessionStorage: unknown }).sessionStorage = {
+    (globalWithWindow.window as { localStorage: unknown }).localStorage = {
       getItem: () => {
         throw new Error("blocked");
       },

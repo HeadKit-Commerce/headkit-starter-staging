@@ -46,6 +46,7 @@ import { resolveOnPrimaryTextColor } from "@/lib/contrast";
 import { BrandingIconsProvider } from "@/components/branding/branding-icons-provider";
 import { ConsentBanner } from "@/components/headkit-ui/consent-banner";
 import { DeferredThirdPartyScripts } from "@/components/headkit-ui/deferred-third-party-scripts";
+import { AttributionCapture } from "@/components/analytics/attribution-capture";
 import {
   getEmailMarketingStatus,
   type EmailMarketingStatusResult,
@@ -353,6 +354,12 @@ export default async function RootLayout({
             cookies() read. It renders nothing until after hydration, and
             nothing at all unless the merchant turned the gate on. */}
         {cookieConsentEnabled ? <ConsentBanner /> : null}
+
+        {/* First-/last-touch attribution cookie. Sibling of {children} —
+            never a wrapper, never a request-time read. The proxy already
+            captures query clicks; this fills `_ga` / `_fbp` / `_fbc` after
+            tags load and re-merges client navigations that carry UTMs. */}
+        <AttributionCapture />
 
         <WebsiteJsonLD
           siteName={siteName}

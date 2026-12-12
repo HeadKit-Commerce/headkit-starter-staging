@@ -374,7 +374,9 @@ describe("the order confirmation on a partly refunded shortfall order", () => {
       ecommerce: { value: number; items: { item_name: string }[] };
     };
     expect(event.event).toBe("purchase");
-    expect(event.ecommerce.value).toBe(31.95);
+    // ENG-926: purchase value is ga4ItemsValue of kept lines (ex tax/shipping).
+    // Kept bottle lineSubtotal 18.14 — not the tax-inclusive Total charged 31.95.
+    expect(event.ecommerce.value).toBe(18.14);
     expect(event.ecommerce.items.map((i) => i.item_name)).toEqual([
       "Pro Tool 750ml Storage Bottle",
     ]);
@@ -395,7 +397,8 @@ describe("an order without a shortfall renders as before", () => {
     expect(visible).toMatch(/Payment \$51\.85/);
     expect(visible).not.toContain("What happens next");
     const event = ga4Event(html) as { ecommerce: { value: number } };
-    expect(event.ecommerce.value).toBe(51.85);
+    // ENG-926: 18.14 + 2 × 9.05 = 36.24 (ex tax/shipping); page Total stays 51.85.
+    expect(event.ecommerce.value).toBe(36.24);
   });
 
   it("ignores a shortfall record in quote mode", async () => {

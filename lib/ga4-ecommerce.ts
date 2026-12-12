@@ -31,19 +31,27 @@
  * present.
  *
  * ---------------------------------------------------------------------------
- * Money
+ * Money (ENG-926)
  * ---------------------------------------------------------------------------
- * Every figure emitted is the TAX-INCLUSIVE, shopper-facing number, derived
- * through `lib/cart-prices.ts` — the same helpers the visible price rows use.
- * A WooCommerce Store API total is tax-exclusive with the tax in a sibling
- * field (see that module's header), so reading a total raw here would report
- * revenue ~9 % under what was charged on a 10 %-GST store. `item.price` is
- * PER UNIT, as GA4 defines it, so a line's inclusive total is divided by its
- * own quantity rather than re-derived from the unit price.
+ * Item `price` and event `value` follow GA4's recommended ecommerce shape:
+ * EXCLUDING tax and shipping. For a WooCommerce Store API line that means
+ * `lineSubtotal` / quantity (tax lives in the sibling `*_tax` field — see
+ * `lib/cart-prices.ts`). For a hosted-checkout (Shopify) cart the provider's
+ * totals already follow its own convention, so `lineDisplayTotal` remains the
+ * source. Purchase `value` is always `ga4ItemsValue(items)` — never the
+ * tax-inclusive order `totalPrice` — with `tax` and `shipping` reported
+ * alongside. Visible price rows on the storefront stay tax-inclusive via
+ * `lib/cart-prices.ts`; only this module is the GA4 wire format.
+ *
+ * Brand / category enrichment (ENG-926) rides on `CartItem.brands`,
+ * `categories`, and `categoryPath` from commerce. The same helpers map a PDP
+ * product and a cart/order line so `item_id` / brand / category keys stay
+ * consistent across `view_item` and `purchase`.
  */
 
 import { lineDisplayTotal, type DisplayTotalsSource } from "@/lib/cart-prices";
-import { getFloatVal } from "@/lib/utils";
+import { hasHostedCheckout } from "@/lib/hosted-checkout";
+import { decodeHtmlEntities, getFloatVal } from "@/lib/utils";
 import {
   shortfallNetTax,
   splitOrderLines,
@@ -85,10 +93,9 @@ export type Ga4EcommerceEventName =
  * One entry of the `ecommerce.items` array, in GA4's recommended shape.
  *
  * `item_id` / `item_name` / `price` / `quantity` are emitted on every surface.
- * The rest are emitted only where the surface genuinely has them: a PLP card
- * payload carries no SKU, brand or category (see `ProductSummaryFields` in the
- * SDK), and a wc/v3 ORDER line carries neither brand nor category. Omitting a
- * field the surface does not know is correct; inventing one is not.
+ * Brand / category / path keys are emitted only where the surface genuinely
+ * has them (ENG-926). Omitting a field the surface does not know is correct;
+ * inventing one is not.
  */
 export interface Ga4Item {
   item_id: string;
@@ -98,6 +105,10 @@ export interface Ga4Item {
   item_brand?: string;
   item_variant?: string;
   item_category?: string;
+  item_category2?: string;
+  item_category3?: string;
+  item_category4?: string;
+  item_category5?: string;
   index?: number;
   item_list_name?: string;
 }
@@ -176,7 +187,7 @@ export function pushGa4Ecommerce(
 const DEDUPE_PREFIX = "hk_ga4_";
 
 /**
- * Push an event at most once per browser tab session, keyed by `dedupeKey`.
+ * Push an event at most once per browser, keyed by `dedupeKey`.
  *
  * `purchase` needs this: the confirmation route renders more than once for a
  * single order (the session-processing pass redirects to a clean URL, and the
@@ -184,11 +195,12 @@ const DEDUPE_PREFIX = "hk_ga4_";
  * those is a separate mount of the same React tree. A second `purchase` with
  * the same `transaction_id` is a duplicated Google Ads conversion.
  *
- * `sessionStorage` is the right store: it survives the redirect and a reload,
- * and it does NOT survive into a new session, so a genuinely new order is
- * never suppressed. Access is wrapped because a browser with site data blocked
- * throws on the accessor itself — in that case the event still fires, which is
- * the safe failure direction (a missing conversion is worse than a duplicate).
+ * `localStorage` is the store (ENG-926): it survives the redirect, a reload,
+ * and a later session on the same browser — so a returning shopper cannot
+ * re-fire a conversion for an order they already saw. Access is wrapped
+ * because a browser with site data blocked throws on the accessor itself — in
+ * that case the event still fires, which is the safe failure direction (a
+ * missing conversion is worse than a duplicate).
  *
  * @returns whether the event was pushed.
  */
@@ -200,8 +212,8 @@ export function pushGa4EcommerceOnce(
   if (typeof window === "undefined") return false;
   const storageKey = `${DEDUPE_PREFIX}${dedupeKey}`;
   try {
-    if (window.sessionStorage.getItem(storageKey) !== null) return false;
-    window.sessionStorage.setItem(storageKey, "1");
+    if (window.localStorage.getItem(storageKey) !== null) return false;
+    window.localStorage.setItem(storageKey, "1");
   } catch {
     /* storage unavailable — fall through and emit */
   }
@@ -212,6 +224,8 @@ export function pushGa4EcommerceOnce(
 // ---------------------------------------------------------------------------
 // Mapping — SDK shapes to `Ga4Item`
 // ---------------------------------------------------------------------------
+
+type NamedTerm = { name: string };
 
 /**
  * A catalog product, as these mappers need it.
@@ -226,13 +240,15 @@ export interface Ga4ProductLike {
   name: string;
   sku?: string | null;
   price?: string | null;
-  brands?: ReadonlyArray<{ name: string }> | null;
-  categories?: ReadonlyArray<{ name: string }> | null;
+  brands?: ReadonlyArray<NamedTerm> | null;
+  categories?: ReadonlyArray<NamedTerm> | null;
+  /** Root-first ancestry when commerce supplies it (ENG-926). */
+  categoryPath?: ReadonlyArray<NamedTerm> | null;
 }
 
 /** Optional per-surface detail for {@link productToGa4Item}. */
 export interface Ga4ProductItemOptions {
-  /** Unit price, tax-inclusive. Defaults to the product's own `price`. */
+  /** Unit price. Defaults to the product's own `price`. */
   price?: number;
   quantity?: number;
   /** Human-readable variant, e.g. `"Carbon Black / 54"`. */
@@ -242,6 +258,31 @@ export interface Ga4ProductItemOptions {
   itemListName?: string;
   /** Overrides `sku ?? id` — use when a VARIATION is the thing being reported. */
   itemId?: string;
+}
+
+/** Apply GA4 item_category / item_category2–5 from a root-first path. */
+function applyCategoryFields(
+  item: Ga4Item,
+  path: ReadonlyArray<NamedTerm> | null | undefined,
+  fallbackLeaf?: NamedTerm | null,
+): void {
+  const names = (path ?? [])
+    .map((term) => decodeHtmlEntities(term.name).trim())
+    .filter((name) => name.length > 0);
+  if (names.length === 0) {
+    const leaf = fallbackLeaf?.name
+      ? decodeHtmlEntities(fallbackLeaf.name).trim()
+      : "";
+    if (leaf) item.item_category = leaf;
+    return;
+  }
+  // noUncheckedIndexedAccess — names[0] is string | undefined until narrowed.
+  const root = names[0];
+  if (root) item.item_category = root;
+  if (names[1]) item.item_category2 = names[1];
+  if (names[2]) item.item_category3 = names[2];
+  if (names[3]) item.item_category4 = names[3];
+  if (names[4]) item.item_category5 = names[4];
 }
 
 /**
@@ -255,17 +296,20 @@ export function productToGa4Item(
   options: Ga4ProductItemOptions = {},
 ): Ga4Item {
   const brand = product.brands?.[0]?.name;
-  const category = product.categories?.[0]?.name;
   const variant = options.variant ?? undefined;
   const item: Ga4Item = {
     item_id: options.itemId ?? (product.sku?.trim() || String(product.id)),
-    item_name: product.name,
+    item_name: decodeHtmlEntities(product.name),
     price: money(options.price ?? getFloatVal(product.price)),
     quantity: options.quantity ?? 1,
   };
-  if (brand) item.item_brand = brand;
-  if (variant) item.item_variant = variant;
-  if (category) item.item_category = category;
+  if (brand) item.item_brand = decodeHtmlEntities(brand);
+  if (variant) item.item_variant = decodeHtmlEntities(variant);
+  applyCategoryFields(
+    item,
+    product.categoryPath,
+    product.categories?.[0] ?? null,
+  );
   if (options.index !== undefined) item.index = options.index;
   if (options.itemListName) item.item_list_name = options.itemListName;
   return item;
@@ -288,6 +332,9 @@ export interface Ga4LineLike {
     lineTotalTax?: string | null;
   } | null;
   variation?: ReadonlyArray<{ attribute: string; value: string }> | null;
+  brands?: ReadonlyArray<NamedTerm> | null;
+  categories?: ReadonlyArray<NamedTerm> | null;
+  categoryPath?: ReadonlyArray<NamedTerm> | null;
 }
 
 /** `"Carbon Black / 54"` from a line's variation pairs; `undefined` when none. */
@@ -298,40 +345,59 @@ export function ga4LineVariant(
     | undefined,
 ): string | undefined {
   const parts = (variation ?? [])
-    .map((pair) => pair.value)
+    .map((pair) => decodeHtmlEntities(pair.value))
     .filter((value) => value.trim().length > 0);
   return parts.length > 0 ? parts.join(" / ") : undefined;
 }
 
 /**
+ * Per-unit line price for a GA4 item.
+ *
+ * WooCommerce: EX-TAX (`lineSubtotal` preferred, else `lineTotal`) ÷ quantity.
+ * Hosted checkout (Shopify): the provider's own convention via
+ * `lineDisplayTotal`.
+ */
+function ga4LineUnitPrice(
+  line: Ga4LineLike,
+  source: DisplayTotalsSource | null,
+): number {
+  const quantity = line.quantity > 0 ? line.quantity : 1;
+  if (hasHostedCheckout(source)) {
+    return lineDisplayTotal(line.totals, line.prices?.price, source) / quantity;
+  }
+  if (line.totals?.lineSubtotal != null) {
+    return getFloatVal(line.totals.lineSubtotal) / quantity;
+  }
+  if (line.totals?.lineTotal != null) {
+    return getFloatVal(line.totals.lineTotal) / quantity;
+  }
+  return getFloatVal(line.prices?.price);
+}
+
+/**
  * Map one cart/order line.
  *
- * `price` is the line's tax-INCLUSIVE total divided by its own quantity, not
- * the line's advertised unit price: the two differ on a discounted line, and
+ * `price` is the per-unit figure GA4 recommends (ex tax/shipping on Woo).
  * `price × quantity` summed across items is what has to reconcile with the
- * event's `value`. `source` is the cart or order the line belongs to and is
- * required for the same reason `lineDisplayTotal` requires it — it selects the
- * tax convention, and guessing it double-counts on a hosted-checkout cart.
+ * event's `value`. Brand / category / path come from commerce enrichment
+ * (ENG-926) when present.
  */
 export function lineToGa4Item(
   line: Ga4LineLike,
   source: DisplayTotalsSource | null,
   index?: number,
 ): Ga4Item {
-  const quantity = line.quantity > 0 ? line.quantity : 1;
-  const inclusiveLineTotal = lineDisplayTotal(
-    line.totals,
-    line.prices?.price,
-    source,
-  );
   const variant = ga4LineVariant(line.variation);
+  const brand = line.brands?.[0]?.name;
   const item: Ga4Item = {
     item_id: line.sku?.trim() || String(line.id),
-    item_name: line.name,
-    price: money(inclusiveLineTotal / quantity),
+    item_name: decodeHtmlEntities(line.name),
+    price: money(ga4LineUnitPrice(line, source)),
     quantity: line.quantity,
   };
+  if (brand) item.item_brand = decodeHtmlEntities(brand);
   if (variant) item.item_variant = variant;
+  applyCategoryFields(item, line.categoryPath, line.categories?.[0] ?? null);
   if (index !== undefined) item.index = index;
   return item;
 }
@@ -491,11 +557,11 @@ function cartCurrency(source: Ga4CartLike, fallback: string): string {
 /**
  * `begin_checkout` for a cart.
  *
- * `value` is the items subtotal, tax-inclusive — deliberately NOT the cart's
- * `totalPrice`. At the moment checkout opens no shipping rate has been chosen
- * (`totalPrice` excludes shipping until one is), so the subtotal is the only
- * figure that is both stable and equal to the bag total the shopper was just
- * looking at in the drawer. Shipping is reported once, on `purchase`.
+ * `value` is `ga4ItemsValue` — the GA4 items sum (ex tax/shipping on Woo),
+ * deliberately NOT the cart's `totalPrice`. At the moment checkout opens no
+ * shipping rate has been chosen, so the items sum is the only figure that is
+ * both stable and equal to the bag the shopper was just looking at. Shipping
+ * is reported once, on `purchase`.
  */
 export function buildBeginCheckoutFromCart(
   cart: Ga4CartLike,
@@ -532,13 +598,10 @@ export function buildViewCartFromCart(
  * `purchase` for a placed order — the event that restores the Google Ads
  * conversion labels.
  *
- * `value` is the order's `totalPrice`: the tax-inclusive grand total, the same
- * figure the confirmation page prints on its Total row and the same one the
- * webhook amount guard reconciles against Stripe. `tax` and `shipping` are
- * reported alongside it, per GA4, so the `items` sum (a tax-inclusive
- * PRE-discount subtotal, matching the page's Subtotal row) does not have to
- * equal `value` — Subtotal − Discount + Shipping does, and that is the
- * arithmetic the page already shows.
+ * `value` is `ga4ItemsValue(items)` (ENG-926): the sum of per-unit item prices
+ * excluding tax and shipping — GA4's recommended ecommerce shape. `tax` and
+ * `shipping` are reported alongside. The confirmation page's Total row still
+ * prints the tax-inclusive grand total; only this wire format changed.
  *
  * Returns `null` when the order carries no id to deduplicate on: a `purchase`
  * without `transaction_id` is worse than none, because Google Ads cannot
@@ -546,7 +609,8 @@ export function buildViewCartFromCart(
  * during payment and were refunded (`shortfall.fullyRefunded`).
  *
  * `shortfall` changes WHEN the event fires and with what numbers, never its
- * name or fields: a partly refunded order reports what was KEPT (see below).
+ * name or fields: a partly refunded order reports what was KEPT (value =
+ * `ga4ItemsValue` of kept items).
  */
 export function buildPurchaseFromOrder(
   order: Ga4OrderLike,
@@ -568,10 +632,10 @@ export function buildPurchaseFromOrder(
     // them (`lib/stock-shortfall.ts`). A fully refunded order is not a sale,
     // so it reports none — a `purchase` here would book a Google Ads
     // conversion for money that went straight back. A partly refunded one
-    // reports what was KEPT: the kept units of each line, and the total less
-    // the refund. Tax is `shortfallNetTax` because the record does not split
-    // the refund's tax out; shipping is refunded only with a full refund, so
-    // it is reported as charged less `shippingRefund`.
+    // reports what was KEPT: the kept units of each line, and
+    // `ga4ItemsValue` of those units. Tax is `shortfallNetTax` because the
+    // record does not split the refund's tax out; shipping is refunded only
+    // with a full refund, so it is reported as charged less `shippingRefund`.
     if (shortfall.fullyRefunded) return null;
     const lines = order.items ?? [];
     const splits = splitOrderLines(
@@ -579,7 +643,9 @@ export function buildPurchaseFromOrder(
         id: line.id,
         name: line.name,
         quantity: line.quantity,
-        lineTotal: lineDisplayTotal(line.totals, line.prices?.price, order),
+        // Split arithmetic still needs a comparable line total; use the same
+        // unit basis × quantity the GA4 item will report.
+        lineTotal: money(ga4LineUnitPrice(line, order) * line.quantity),
       })),
       shortfall,
     );
@@ -592,7 +658,7 @@ export function buildPurchaseFromOrder(
     return buildPurchase({
       transactionId,
       currency,
-      value: Math.max(total - getFloatVal(shortfall.refundTotal), 0),
+      value: ga4ItemsValue(keptItems),
       tax: shortfallNetTax(shortfall, total, tax),
       shipping: Math.max(
         shippingTotal - getFloatVal(shortfall.shippingRefund),
@@ -609,7 +675,7 @@ export function buildPurchaseFromOrder(
   return buildPurchase({
     transactionId,
     currency,
-    value: total,
+    value: ga4ItemsValue(items),
     tax,
     shipping: shippingTotal,
     items,

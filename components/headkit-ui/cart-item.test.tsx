@@ -105,6 +105,9 @@ function line(overrides: Partial<CartItem> = {}): CartItem {
     variation: [],
     giftCard: null,
     addons: [],
+    brands: [],
+    categories: [],
+    categoryPath: [],
     ...overrides,
   };
 }
