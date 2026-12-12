@@ -156,6 +156,10 @@ const serverSchema = clientSchema.extend({
   // Platform dashboard-api origin for CAA start/redeem (optional; also
   // derived by stripping /graphql/subgraph/headkit from DASHBOARD_API_URL).
   HEADKIT_PLATFORM_URL: z.string().url().optional(),
+  // Commerce subgraph HTTP origin for first-party beacons that must reach
+  // commerce (e.g. POST /tracking/browser-seen). Optional — when unset the
+  // storefront logs the beacon only (P0 observe mode).
+  HEADKIT_COMMERCE_URL: z.string().url().optional(),
   SHOPIFY_CAA_CLIENT_ID: z.string().optional(),
   SHOPIFY_STORE_DOMAIN: z.string().optional(),
   SHOPIFY_SHOP_ID: z.string().optional(),
