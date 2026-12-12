@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// env parses process.env at import — mock before loading the route so vitest
+// does not need the full storefront server schema.
+vi.mock("@/lib/env", () => ({
+  env: {
+    HEADKIT_COMMERCE_URL: undefined,
+    NEXT_PUBLIC_HEADKIT_PUBLIC_KEY: "pk_test",
+  },
+}));
+
 vi.mock("@/lib/logger", () => ({
   logger: {
     info: vi.fn(),
@@ -44,6 +53,7 @@ describe("POST /api/tracking/browser-seen", () => {
       order_id: "4281",
       gtm_loaded: true,
       tags_settled: true,
+      commerce_forwarded: false,
     });
   });
 
@@ -67,6 +77,7 @@ describe("POST /api/tracking/browser-seen", () => {
         gtm_loaded: false,
         tags_settled: true,
         timed_out: true,
+        commerce_forwarded: false,
       }),
     );
   });
