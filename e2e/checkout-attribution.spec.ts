@@ -8,6 +8,7 @@ import {
   TEST_EMAIL,
   TEST_USER,
   awaitOrderConfirmation,
+  clickCheckoutContinue,
   fillCard,
   fillShipToHomeStep,
   fillShippingOptionsStep,
@@ -94,7 +95,7 @@ async function completeAuthedContactStep(page: Page): Promise<void> {
     cont,
     "Continue to Delivery never enabled on the logged-in contact step",
   ).toBeEnabled({ timeout: 20_000 });
-  await cont.click();
+  await clickCheckoutContinue(cont);
   await waitForDeliveryStep(page);
 }
 
@@ -141,7 +142,7 @@ async function completeAuthedDeliveryStep(page: Page): Promise<void> {
     await fillShipToHomeStep(page);
     return;
   }
-  await cont.click();
+  await clickCheckoutContinue(cont);
 }
 
 test.describe("Checkout attribution: logged-in paid order + account surfaces (Gap 2)", () => {

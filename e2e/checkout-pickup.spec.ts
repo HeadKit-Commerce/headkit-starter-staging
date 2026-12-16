@@ -2,6 +2,7 @@ import { test, expect, request } from "@playwright/test";
 import type { Frame, Page } from "@playwright/test";
 import {
   BASE_URL,
+  clickCheckoutContinue,
   fillContactStep,
   fillShipToHomeStep,
   fillShippingOptionsStep,
@@ -89,7 +90,7 @@ async function fillBillingStep(page: Page): Promise<void> {
     cont,
     "Billing step Continue never enabled after filling the billing address",
   ).toBeEnabled({ timeout: 20_000 });
-  await cont.click();
+  await clickCheckoutContinue(cont);
 }
 
 /** Select Click & Collect + a pickup location at the Delivery step, then Continue. */
@@ -115,7 +116,7 @@ async function selectPickup(page: Page, locationName: string): Promise<void> {
   await locationRadio.click();
   const cont = page.getByRole("button", { name: /^continue$/i });
   await expect(cont).toBeEnabled({ timeout: 20_000 });
-  await cont.click();
+  await clickCheckoutContinue(cont);
 }
 
 test.describe("Click & Collect: no shipping charged, pickup address on the session (Gap 3)", () => {

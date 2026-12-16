@@ -14,6 +14,7 @@ import {
   type CheckoutTestModeInput,
   type StripeTestCard,
 } from "@/lib/checkout-test-mode";
+import { headerBottomCssValue } from "@/lib/header-bottom";
 
 /**
  * Sticky checkout banner shown only on Stripe test-key sessions.
@@ -37,7 +38,8 @@ function CheckoutTestModeBannerInner(): ReactElement {
   return (
     <div
       data-testid="checkout-test-mode-banner"
-      className="sticky top-0 z-40 border-b border-[#4b3fd4] bg-[#635bff] text-white"
+      className="sticky z-40 border-b border-[#4b3fd4] bg-[#635bff] text-white"
+      style={{ top: headerBottomCssValue() }}
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2">
         <p className="text-sm font-semibold tracking-wide">Test mode</p>

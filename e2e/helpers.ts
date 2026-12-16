@@ -595,6 +595,24 @@ export async function waitForStripeShippingAddress(
 }
 
 /**
+ * Click a checkout Continue control after scrolling it to the vertical center.
+ *
+ * The storefront header is `sticky top-0` (80px), and on a test-key checkout
+ * the test-mode banner sticks directly beneath it. `scrollIntoViewIfNeeded`
+ * aligns to the nearest edge, which can leave the button under that chrome.
+ * Playwright then reports a completed click that never reaches the submit
+ * handler. Centering keeps the control in the clear band of a 720px viewport.
+ */
+export async function clickCheckoutContinue(
+  button: ReturnType<Page["getByRole"]>,
+): Promise<void> {
+  await button.evaluate((node) => {
+    node.scrollIntoView({ block: "center", inline: "nearest" });
+  });
+  await button.click();
+}
+
+/**
  * Step 1 — Contact: fill the email into the Stripe ContactDetailsElement
  * (input[name="email"] inside the elements-inner-authentication frame) and
  * advance with "Continue to Delivery".
@@ -612,7 +630,7 @@ export async function fillContactStep(
     cont,
     "Continue to Delivery never enabled after filling the Stripe contact email",
   ).toBeEnabled({ timeout: 20_000 });
-  await cont.click();
+  await clickCheckoutContinue(cont);
   await waitForDeliveryStep(page);
 }
 
@@ -661,7 +679,26 @@ export async function fillShipToHomeStep(
     cont,
     "Delivery Continue never enabled after filling the shipping address",
   ).toBeEnabled({ timeout: 20_000 });
-  await cont.click();
+  // The sticky header sits at the top of the viewport, and the test-mode
+  // banner sticks directly beneath it. A click Playwright reports as done can
+  // still miss the submit handler when Continue is parked under that chrome,
+  // and Shipping Options never appears. Center the button, and if Delivery is
+  // still showing an enabled Continue afterwards, click once more.
+  const shippingOptions = page.getByRole("button", {
+    name: /continue to payment/i,
+  });
+  await clickCheckoutContinue(cont);
+  const advanced = await shippingOptions
+    .waitFor({ state: "visible", timeout: 12_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (
+    !advanced &&
+    (await cont.isVisible().catch(() => false)) &&
+    (await cont.isEnabled().catch(() => false))
+  ) {
+    await clickCheckoutContinue(cont);
+  }
 }
 
 /**
@@ -691,7 +728,7 @@ export async function fillShippingOptionsStep(
     }
   }
   await expect(cont).toBeEnabled({ timeout: 30_000 });
-  await cont.click();
+  await clickCheckoutContinue(cont);
 }
 
 /** Stripe's native "billing same as shipping" sync checkbox (Payment step). */

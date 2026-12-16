@@ -18,6 +18,15 @@
 }
 
 /*
+ * Sticky header (~80px) plus the checkout test-mode banner. Default
+ * scrollIntoView aligns a control to the viewport edge, which parks it under
+ * that chrome and swallows the click.
+ */
+html {
+  scroll-padding-top: calc(var(--headkit-header-bottom, 80px) + 3rem);
+}
+
+/*
  * Brand tokens use plain `@theme` (not `inline`) so utilities reference
  * `var(--color-*)` and layout.tsx's runtime `:root` overrides take effect.
  * `@theme inline` would bake the default hex into hover/opacity classes

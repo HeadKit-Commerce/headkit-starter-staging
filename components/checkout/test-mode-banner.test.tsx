@@ -36,6 +36,11 @@ describe("CheckoutTestModeBanner", () => {
     expect(html).toContain("checkout-test-mode-banner");
     expect(html).toContain("Test mode");
     expect(html).toContain("Test cards");
+    // Header is also sticky at the top of the viewport. Pinning the banner to
+    // top:0 covers the header and, after scrollIntoView, the checkout Continue
+    // button — Playwright then clicks a point the banner owns.
+    expect(html).toContain("top:var(--headkit-header-bottom, 80px)");
+    expect(html).not.toContain("top-0");
   });
 
   it("renders nothing without a Stripe session", () => {
