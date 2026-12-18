@@ -10,6 +10,20 @@
  * error map and fails the build even when the caller catches it. The build
  * path still returns the empty default. That copy is cached for the
  * deployment; a runtime revalidation that then throws does not overwrite it.
+ *
+ * ## Soft SWR is not enough for HTML shells
+ *
+ * Tag revalidation on `headkit:branding` (soft SWR) refreshes the cache entry
+ * for *later* requests. It does **not** rewrite already-served prerendered
+ * HTML that baked a blank `logoUrl` / `iconUrl` into `<link rel="icon">` or
+ * the nav. Observed 2026-12-14 (logo → Demo wordmark) and 2026-12-18 (favicon
+ * → `/icon-default.svg` HeadKit pink): healing those shells required a hard
+ * force-new redeploy after Mongo already held the correct GCS URLs.
+ *
+ * Prefer fail-open to last-good: throw on a failed dashboard read at runtime
+ * ({@link brandingCacheOnDashboardMiss}), treat blank asset strings as miss
+ * (see `blankAssetUrl`), and probe conventional GCS icon objects before baking
+ * HeadKit defaults (`resolveIconUrlWithLastGood`).
  */
 
 export class BrandingUnavailableError extends Error {

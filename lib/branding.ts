@@ -44,7 +44,12 @@ import {
   BrandingUnavailableError,
   brandingCacheOnDashboardMiss,
 } from "@/lib/branding-cache-policy";
-import { resolveBrandingAssets, type BrandingAssets } from "./branding-assets";
+import {
+  blankAssetUrl,
+  resolveBrandingAssets,
+  resolveIconUrlWithLastGood,
+  type BrandingAssets,
+} from "./branding-assets";
 import {
   DEFAULT_PDP_GALLERY_LAYOUT,
   resolvePdpGalleryLayout,
@@ -700,8 +705,10 @@ function coerce(data: NonNullable<BrandingResponse["data"]>): BrandingBundle {
       secondaryColor: b.secondaryColor || DEFAULT_SECONDARY_COLOR,
       backgroundColor: b.backgroundColor || DEFAULT_BACKGROUND_COLOR,
       textColor: b.textColor || DEFAULT_TEXT_COLOR,
-      logoUrl: b.logoUrl ?? null,
-      iconUrl: b.iconUrl ?? null,
+      // Blank strings are misses — empty `""` must not block commerce / GCS
+      // last-good via `??` (Bike Society favicon poison, 2026-12-18).
+      logoUrl: blankAssetUrl(b.logoUrl),
+      iconUrl: blankAssetUrl(b.iconUrl),
       headingFont: coerceFont(
         b.headingFontSource,
         b.headingFontFamily,
@@ -1111,17 +1118,18 @@ function brandingRequestHeaders(token: string): Record<string, string> {
 
 /**
  * Fetch the store icon URL from the COMMERCE graph (`commerce.branding.iconUrl`)
- * via the PK/SK SDK transport — the same path `app/api/icon` already uses.
+ * via the PK/SK SDK transport.
  *
  * Why a second source: the commerce `StoreBranding` exposes `iconUrl` and is
  * available on the LOCAL Docker supergraph (unlike dashboard-api, whose
  * `DASHBOARD_API_URL` is unset locally — see {@link getBranding}). So the
  * per-store icon that Branding settings persist in WordPress (`siteIcon`, or
  * `logo` as fallback) reaches the storefront through this path both locally and
- * in production.
+ * in production. `/api/icon` and HTML favicons both go through
+ * {@link getBrandingAssets}, which prefers dashboard then this fallback.
  *
- * Never throws: returns `null` on any error / missing key so callers keep the
- * file-convention favicon and the default `<Logo/>`.
+ * Never throws: returns `null` on any error / missing / blank key so callers
+ * keep the file-convention favicon and the default `<Logo/>`.
  */
 async function fetchCommerceBrandingIcon(): Promise<string | null> {
   try {
@@ -1130,7 +1138,7 @@ async function fetchCommerceBrandingIcon(): Promise<string | null> {
       GetBrandingDocument,
       undefined,
     );
-    return data.commerce.branding.iconUrl ?? null;
+    return blankAssetUrl(data.commerce.branding.iconUrl);
   } catch {
     return null;
   }
@@ -1175,6 +1183,11 @@ export type { BrandingAssets } from "./branding-assets";
  * function — catching it here would store `{ logoUrl: null }` and replace an
  * uploaded logo with the Demo wordmark. Do not add that catch.
  *
+ * When both transports miss `iconUrl`, {@link resolveIconUrlWithLastGood}
+ * probes the conventional GCS upload path for this store id before callers
+ * bake `/icon-default.svg`. Soft `headkit:branding` SWR does not heal HTML
+ * shells that already baked HeadKit — see `branding-cache-policy.ts`.
+ *
  * Cached (Cache Components): a per-tenant-per-deploy read (tenant resolves from
  * the SDK key / dashboard-api env, not a per-request runtime API), so it is
  * deterministic and cacheable. Carries `TAG.branding` (`headkit:branding`) — the
@@ -1193,9 +1206,11 @@ export async function getBrandingAssets(): Promise<BrandingAssets> {
     fetchCommerceBrandingIcon(),
   ]);
 
-  return resolveBrandingAssets({
+  const resolved = resolveBrandingAssets({
     dashboardIcon: bundle.branding.iconUrl,
     dashboardLogo: bundle.branding.logoUrl,
     commerceIcon,
   });
+
+  return resolveIconUrlWithLastGood(resolved, bundle.storeSettings.id);
 }
