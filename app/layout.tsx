@@ -105,8 +105,10 @@ export async function generateMetadata(): Promise<Metadata> {
         allowIndexing: seoSettings.allowIndexing,
         siteUrl: storeSettings.domain,
       })),
-      // Site-wide favicon (branding icon, or the bundled default). Owned by the
-      // layout so page metadata never overrides the per-store tab icon (ENG-572).
+      // Site-wide favicon links point at same-origin icon routes, which serve
+      // this store's branding icon and fall back to HeadKit only when none is
+      // configured. Owned by the layout so page metadata never overrides the
+      // per-store tab icon (ENG-572).
       icons: brandingIcons(iconUrl),
     };
   } catch (error) {

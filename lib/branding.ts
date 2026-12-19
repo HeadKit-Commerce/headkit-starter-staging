@@ -1129,7 +1129,7 @@ function brandingRequestHeaders(token: string): Record<string, string> {
  * {@link getBrandingAssets}, which prefers dashboard then this fallback.
  *
  * Never throws: returns `null` on any error / missing / blank key so callers
- * keep the file-convention favicon and the default `<Logo/>`.
+ * keep the HeadKit favicon fallback and the default `<Logo/>`.
  */
 async function fetchCommerceBrandingIcon(): Promise<string | null> {
   try {
@@ -1184,9 +1184,9 @@ export type { BrandingAssets } from "./branding-assets";
  * uploaded logo with the Demo wordmark. Do not add that catch.
  *
  * When both transports miss `iconUrl`, {@link resolveIconUrlWithLastGood}
- * probes the conventional GCS upload path for this store id before callers
- * bake `/icon-default.svg`. Soft `headkit:branding` SWR does not heal HTML
- * shells that already baked HeadKit — see `branding-cache-policy.ts`.
+ * probes the conventional GCS upload path for this store id before icon
+ * routes fall back to HeadKit artwork. Soft `headkit:branding` SWR does not
+ * heal HTML shells that already baked HeadKit — see `branding-cache-policy.ts`.
  *
  * Cached (Cache Components): a per-tenant-per-deploy read (tenant resolves from
  * the SDK key / dashboard-api env, not a per-request runtime API), so it is

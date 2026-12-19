@@ -9,6 +9,7 @@ import {
   resolveStoreName,
   resolveOgImageUrl,
   isRealSeoTitle,
+  brandingIcons,
 } from "./make-metadata";
 import { setRequestHost } from "@/lib/test-support/request-host";
 
@@ -842,5 +843,32 @@ describe("makeRootMetadata canonical (home self-reference)", () => {
     });
     expect(meta.alternates?.canonical).toBe("https://shop.example/");
     expect(meta.alternates?.types?.["application/rss+xml"]).toBeTruthy();
+  });
+});
+
+describe("brandingIcons", () => {
+  it("points every tab and Apple icon at same-origin raster routes", () => {
+    const icons = brandingIcons(
+      "https://storage.googleapis.com/headkit-storage/branding/store_branding_icon.svg",
+    );
+    expect(icons).toEqual({
+      icon: [
+        { url: "/favicon.ico", sizes: "any" },
+        { url: "/api/icon?size=192", sizes: "192x192", type: "image/png" },
+      ],
+      shortcut: "/favicon.ico",
+      apple: [
+        { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+        { url: "/apple-icon.png", sizes: "180x180", type: "image/png" },
+      ],
+    });
+    expect(JSON.stringify(icons)).not.toContain("storage.googleapis.com");
+    expect(JSON.stringify(icons)).not.toContain("/icon-default.svg");
+  });
+
+  it("keeps the same same-origin hrefs when the store has no icon", () => {
+    expect(brandingIcons(null)).toEqual(
+      brandingIcons("https://cdn.example/x.svg"),
+    );
   });
 });

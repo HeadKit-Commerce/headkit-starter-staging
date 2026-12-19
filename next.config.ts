@@ -253,6 +253,20 @@ const serverActionsOrigins = serverActionsAllowedOrigins(
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@headkit/sdk"],
+  // Icon routes rasterize merchant SVG/PNG uploads with sharp at request time.
+  serverExternalPackages: ["sharp"],
+  // Fallback PNGs/SVG are read from disk at request time; include them in
+  // every icon route's serverless bundle.
+  outputFileTracingIncludes: {
+    "/favicon.ico": ["./lib/icon-fallbacks/**/*"],
+    "/apple-icon.png": ["./lib/icon-fallbacks/**/*"],
+    "/apple-touch-icon.png": ["./lib/icon-fallbacks/**/*"],
+    "/apple-touch-icon-precomposed.png": ["./lib/icon-fallbacks/**/*"],
+    "/icon-default.svg": ["./lib/icon-fallbacks/**/*"],
+    "/web-app-manifest-192x192.png": ["./lib/icon-fallbacks/**/*"],
+    "/web-app-manifest-512x512.png": ["./lib/icon-fallbacks/**/*"],
+    "/api/icon": ["./lib/icon-fallbacks/**/*"],
+  },
   ...(deploymentId ? { deploymentId } : {}),
   // Cache Components (already on) + Partial Prefetching unlock Instant
   // Navigations in Next.js 16.3: reusable App Shells, fewer prefetch
@@ -384,7 +398,23 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    return [];
+    return [
+      // iOS requests sized apple-touch icons that HTML does not name.
+      {
+        source: "/apple-touch-icon-:size.png",
+        destination: "/apple-touch-icon.png",
+      },
+      {
+        source: "/apple-touch-icon-:size-precomposed.png",
+        destination: "/apple-touch-icon.png",
+      },
+      // Browsers and crawlers still request the historical manifest path.
+      // `app/manifest.ts` is served at `/manifest.webmanifest`.
+      {
+        source: "/manifest.json",
+        destination: "/manifest.webmanifest",
+      },
+    ];
   },
   async headers() {
     return [

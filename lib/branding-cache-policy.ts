@@ -19,11 +19,13 @@
  * the nav. Observed 2026-12-14 (logo → Demo wordmark) and 2026-12-18 (favicon
  * → `/icon-default.svg` HeadKit pink): healing those shells required a hard
  * force-new redeploy after Mongo already held the correct GCS URLs.
+ * Icon hrefs are now same-origin routes, so a blank HTML fill no longer
+ * pins HeadKit; the routes themselves still need a real branding read.
  *
  * Prefer fail-open to last-good: throw on a failed dashboard read at runtime
  * ({@link brandingCacheOnDashboardMiss}), treat blank asset strings as miss
- * (see `blankAssetUrl`), and probe conventional GCS icon objects before baking
- * HeadKit defaults (`resolveIconUrlWithLastGood`).
+ * (see `blankAssetUrl`), and probe conventional GCS icon objects before
+ * serving HeadKit defaults (`resolveIconUrlWithLastGood`).
  */
 
 export class BrandingUnavailableError extends Error {

@@ -396,7 +396,7 @@ function decide(key: string, read: MaintenanceRead): MaintenanceDecision {
  *    chunks, analytics/monitoring beacons). Dotted static paths and
  *    `_next/static` never reach the gate at all: `proxy.ts`'s matcher already
  *    excludes them, which is also why the maintenance page can safely reference
- *    a same-origin `public/` asset such as `/icon-default.svg`.
+ *    a same-origin icon path such as `/icon-default.svg`.
  *
  * NOT exempt, deliberately: `/api/checkout/sync-line-items` (it mutates a
  * live Stripe session), `/api/icon` and `/api/branding-font` (both reach

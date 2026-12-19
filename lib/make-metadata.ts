@@ -332,7 +332,7 @@ export async function makeRootMetadata(options?: {
   description?: OptSeoStr;
   siteName?: OptSeoStr;
   /**
-   * Per-store branding icon URL (ENG-572). Used for favicon via
+   * Per-store branding icon URL (ENG-572). Passed through to
    * {@link brandingIcons}; also OG/Twitter fallback when no dedicated OG image.
    */
   iconUrl?: OptSeoStr;
@@ -432,16 +432,27 @@ export async function makeRootMetadata(options?: {
  * Build the site-wide favicon `icons` metadata (ENG-572).
  *
  * Call this ONLY from the root layout's `generateMetadata`.
+ *
+ * Every href is same-origin. Safari requests `/favicon.ico` even when HTML
+ * names another icon, and many Apple devices still cannot use an SVG
+ * favicon. The icon routes resolve this store's branding icon at request
+ * time and serve HeadKit artwork only when the store has none. `iconUrl`
+ * is accepted so the layout can keep passing the resolved branding value;
+ * the hrefs themselves do not bake that remote URL into HTML.
  */
 export function brandingIcons(
-  iconUrl?: OptSeoStr,
+  _iconUrl?: OptSeoStr,
 ): NonNullable<Metadata["icons"]> {
-  const normalized = normalizeUrl(iconUrl);
-  const favicon = normalized ?? "/icon-default.svg";
   return {
-    icon: [{ url: favicon }],
-    shortcut: favicon,
-    ...(normalized ? { apple: normalized } : {}),
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/api/icon?size=192", sizes: "192x192", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+      { url: "/apple-icon.png", sizes: "180x180", type: "image/png" },
+    ],
   };
 }
 

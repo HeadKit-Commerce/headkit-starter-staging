@@ -13,10 +13,10 @@
  * HTML shells bake whatever `getBrandingAssets` returned at fill time into
  * `<link rel="icon">` / nav markup. When that fill stores a blank `iconUrl`
  * (or empty-string that used to win over commerce via `??`),
- * {@link import("./make-metadata").brandingIcons} falls through to
- * `/icon-default.svg` (HeadKit pink). Soft tag revalidation (`headkit:branding`
- * SWR) does **not** rewrite already-served prerendered shells — only a hard
- * force-new redeploy (or a later fill that returns a real URL) heals HTML.
+ * HTML used to bake `/icon-default.svg` (HeadKit pink). Icon hrefs are now
+ * same-origin routes that resolve branding per request, so a blank fill no
+ * longer pins HeadKit into the shell. Soft tag revalidation (`headkit:branding`
+ * SWR) still does **not** rewrite already-served prerendered shells.
  *
  * Durable guards here:
  * 1. Blank / whitespace dashboard URLs are treated as **miss**, not configured
@@ -30,7 +30,7 @@
 export interface BrandingAssets {
   /** Nav/site logo URL, or null → render the default `<Logo/>`. */
   logoUrl: string | null;
-  /** Favicon / OG-share icon URL, or null → keep the file-convention default. */
+  /** Favicon / OG-share icon URL, or null → HeadKit icon fallback. */
   iconUrl: string | null;
 }
 
@@ -152,7 +152,7 @@ export async function brandingObjectExists(
  * upload for this store if the object still exists.
  *
  * Soft SWR is insufficient to heal HTML shells that already baked
- * `/icon-default.svg`; probing durable storage avoids baking HeadKit when the
+ * a HeadKit fallback; probing durable storage avoids serving HeadKit when the
  * merchant file is still there (Bike Society 2026-12-18: WP `siteIcon` empty,
  * Mongo/GCS icon present).
  */
